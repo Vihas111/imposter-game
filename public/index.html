@@ -123,12 +123,14 @@ function renderLobby() {
       const cb = el('input', { type: 'checkbox', checked: st.types.includes(t), disabled: t === 'youtube' && st.thirdImposter, onchange: () => send('settings', { types: boxes.filter((b) => b.cb.checked).map((b) => b.t) }) });
       return Object.assign(el('label', { style: 'margin-right:12px' }, cb, ' ' + t), { cb, t });
     });
+    const aw = el('select', { onchange: (e) => send('settings', { aware: e.target.value === 'aware' }) },
+      ['unaware', 'aware'].map((m) => el('option', { value: m, textContent: m, selected: (m === 'aware') === st.aware })));
     const chk = el('input', { type: 'checkbox', checked: st.thirdImposter, onchange: (e) => send('settings', { thirdImposter: e.target.checked }) });
-    settings.append(el('div', {}, 'Content types: ', boxes), el('label', {}, chk, ' Third imposter mode (words/images only)'));
+    settings.append(el('div', {}, 'Content types: ', boxes), el('div', {}, 'Imposter mode: ', aw, el('span', { className: 'small', textContent: ' unaware = sees different content · aware = sees only "IMPOSTER"' })), el('label', {}, chk, ' Third imposter mode (words/images only)'));
   } else {
-    settings.append(el('div', { textContent: `Content: ${st.types.join(', ')}${st.thirdImposter ? ' · third imposter mode' : ''}` }));
+    settings.append(el('div', { textContent: `Content: ${st.types.join(', ')}${st.thirdImposter ? ' · third imposter mode' : ''} · ${st.aware ? 'aware' : 'unaware'}` }));
   }
-  settings.append(el('div', { className: 'small', textContent: 'Pool: ' + st.types.map((t) => `${t} ${S.pool[t]}`).join(' · ') + ' (need 2+ of a type)' }));
+  settings.append(el('div', { className: 'small', textContent: 'Pool: ' + st.types.map((t) => `${t} ${S.pool[t]}`).join(' · ') + ' (need ' + (st.aware ? 1 : 2) + '+ of a type)' }));
 
   const mine = el('section', {}, itemForm(), el('h3', { textContent: 'Your items' }),
     S.mine.length ? S.mine.map((m) => el('div', { className: 'mine' },
@@ -146,7 +148,7 @@ function renderPlay() {
   const doneN = S.players.filter((p) => p.done).length;
   const out = [];
   if (r.helps) out.push(el('div', { className: 'banner', textContent: `🤝 The imposter is ${r.helps}. Help them guess the word without being obvious.` }));
-  out.push(el('section', {}, el('div', { className: 'card' }, content(r.type, r.content))));
+  out.push(el('section', {}, el('div', { className: 'card' }, r.aware ? el('span', { style: 'color:#ff3b3b', textContent: 'IMPOSTER' }) : content(r.type, r.content))));
   out.push(el('section', {}, btn(rd.done ? 'Done ✓ (waiting)' : "I'm done", () => send('done')), el('div', { className: 'small', textContent: `${doneN}/${S.players.length} done` })));
   if (S.host === pid) out.push(btn('Skip to vote', () => send('toVote'), 'alt'));
   return out;
@@ -173,7 +175,7 @@ function renderReveal() {
     v.accomplice ? S.players.map((p) => el('div', { textContent: `${p.name}: ${v.tally3[p.id] || 0}` })) : '',
     el('div', { className: 'two' },
       el('div', {}, el('div', { className: 'small', textContent: 'Everyone else saw' }), el('div', { className: 'card' }, content(r.type, v.a))),
-      el('div', {}, el('div', { className: 'small', textContent: 'Imposter saw' }), el('div', { className: 'card' }, content(r.type, v.b)))))];
+      el('div', {}, el('div', { className: 'small', textContent: 'Imposter saw' }), el('div', { className: 'card' }, v.b === null ? el('span', { style: 'color:#ff3b3b', textContent: 'IMPOSTER' }) : content(r.type, v.b)))))];
   if (v.caught && v.accomplice && !v.caught3) out.push(el('div', { className: 'banner', textContent: 'Imposter: say your guess for the word out loud!' }));
   out.push(S.host === pid ? btn('Next round', () => send('next')) : el('div', { className: 'small', textContent: 'Waiting for host…' }));
   return out;

@@ -71,8 +71,9 @@ function view(r, pid) {
   };
   const rd = r.round;
   if (rd && r.phase !== 'lobby') {
-    const mine = pid === rd.imposter ? rd.pair.b : rd.pair.a;
-    v.round = { type: rd.pair.type, content: mine, myVotes: { imposter: rd.votes.get(pid), third: rd.votes3.get(pid) }, helps: pid === rd.accomplice ? r.players.get(rd.imposter).name : null };
+    const isImp = pid === rd.imposter;
+    const mine = isImp ? rd.pair.b : rd.pair.a; // b is null in aware mode
+    v.round = { type: rd.pair.type, content: mine, aware: isImp && rd.pair.b === null, myVotes: { imposter: rd.votes.get(pid), third: rd.votes3.get(pid) }, helps: pid === rd.accomplice ? r.players.get(rd.imposter).name : null };
     if (r.phase === 'reveal') {
       const count = (m) => { const t = {}; m.forEach((x) => (t[x] = (t[x] || 0) + 1)); return t; };
       const caught = (t, who) => { const top = Math.max(0, ...Object.values(t)); const w = Object.keys(t).filter((k) => t[k] === top); return w.length === 1 && w[0] === who; };
@@ -129,7 +130,7 @@ io.on('connection', (socket) => {
     let r = rooms[String(d.code || '').toUpperCase()];
     if (!d.code) {
       if (!name) return err('Enter a name');
-      r = rooms[(d.code = newCode())] = { code: d.code, players: new Map(), items: [], phase: 'lobby', round: null, settings: { types: ['word'], thirdImposter: false } };
+      r = rooms[(d.code = newCode())] = { code: d.code, players: new Map(), items: [], phase: 'lobby', round: null, settings: { types: ['word'], thirdImposter: false, aware: false } };
     }
     if (!r) return err('Room not found');
     const known = r.players.has(pid);
@@ -144,6 +145,7 @@ io.on('connection', (socket) => {
     const st = r.settings;
     if (Array.isArray(d.types)) st.types = TYPES.filter((t) => d.types.includes(t));
     if (typeof d.thirdImposter === 'boolean') st.thirdImposter = d.thirdImposter;
+    if (typeof d.aware === 'boolean') st.aware = d.aware;
     // third imposter mode: words/images only
     if (st.thirdImposter) st.types = st.types.filter((t) => t !== 'youtube');
     if (!st.types.length) st.types = ['word'];
@@ -179,13 +181,15 @@ io.on('connection', (socket) => {
     const { types, thirdImposter } = r.settings;
     if (ids.length < (thirdImposter ? 4 : 3)) return err(`Need ${thirdImposter ? 4 : 3}+ players`);
     // random enabled type with 2+ items; imposter gets same type as everyone else
-    const ok = types.filter((t) => r.items.filter((x) => x.type === t).length >= 2);
-    if (!ok.length) return err('Need 2+ items of an enabled content type');
+    const need = r.settings.aware ? 1 : 2;
+    const ok = types.filter((t) => r.items.filter((x) => x.type === t).length >= need);
+    if (!ok.length) return err(`Need ${need}+ items of an enabled content type`);
     const type = ok[crypto.randomInt(ok.length)];
     const [a, b] = shuffle(r.items.filter((x) => x.type === type));
     r.items = r.items.filter((x) => x !== a && x !== b);
+    // aware mode: imposter sees no content, only an "IMPOSTER" label
     const roles = pickRoles(ids, thirdImposter);
-    r.round = { pair: { type, a: a.v, b: b.v }, ...roles, done: new Set(), votes: new Map(), votes3: new Map() };
+    r.round = { pair: { type, a: a.v, b: r.settings.aware ? null : b.v }, ...roles, done: new Set(), votes: new Map(), votes3: new Map() };
     r.phase = 'play';
   });
 
