@@ -164,7 +164,7 @@ function renderVote() {
 function renderReveal() {
   const r = S.round, v = r.reveal, name = (id) => S.players.find((p) => p.id === id).name;
   const out = [el('section', {},
-    el('h2', { textContent: v.caught ? '🎉 Imposter caught!' : '😈 Imposter escaped!' }),
+    el('h2', { textContent: v.accomplice && v.caught3 ? '🎉 Third imposter caught! Both imposters lose.' : v.caught ? '🎉 Imposter caught!' : '😈 Imposter escaped!' }),
     el('div', { textContent: 'Imposter: ' + name(v.imposter) }),
     v.accomplice ? el('div', { textContent: 'Third imposter: ' + name(v.accomplice) }) : '',
     el('h3', { textContent: 'Imposter votes' }),
@@ -174,7 +174,7 @@ function renderReveal() {
     el('div', { className: 'two' },
       el('div', {}, el('div', { className: 'small', textContent: 'Everyone else saw' }), el('div', { className: 'card' }, content(r.type, v.a))),
       el('div', {}, el('div', { className: 'small', textContent: 'Imposter saw' }), el('div', { className: 'card' }, content(r.type, v.b)))))];
-  if (v.caught && v.accomplice) out.push(el('div', { className: 'banner', textContent: 'Imposter: say your guess for the word out loud!' }));
+  if (v.caught && v.accomplice && !v.caught3) out.push(el('div', { className: 'banner', textContent: 'Imposter: say your guess for the word out loud!' }));
   out.push(S.host === pid ? btn('Next round', () => send('next')) : el('div', { className: 'small', textContent: 'Waiting for host…' }));
   return out;
 }
