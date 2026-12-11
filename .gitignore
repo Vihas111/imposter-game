@@ -1,2 +1,6 @@
-node_modules
+node_modules/
 .claude
+.env
+*.log
+.DS_Store
+Thumbs.db
