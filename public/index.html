@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Imposter</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#14161c;color:#eee;display:flex;justify-content:center}
+main{width:100%;max-width:640px;padding:20px}
+h1,h2,h3{margin:.4em 0}
+section{background:#1e212b;border-radius:12px;padding:16px;margin:14px 0}
+input,select,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #394055;background:#262a37;color:#eee;margin:3px 0}
+input[type=text],input:not([type]){width:100%}
+button{cursor:pointer;background:#5b6cff;border:0;font-weight:600}
+button.alt{background:#394055}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1}
+.tag{font-size:.75em;background:#394055;border-radius:6px;padding:2px 6px;margin-left:6px}
+.card{background:#262a37;border-radius:12px;padding:24px;text-align:center;font-size:2em;font-weight:700;word-break:break-word}
+.card img{max-width:100%;max-height:60vh;border-radius:8px}
+.card iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:8px}
+.banner{background:#7a3cff;border-radius:8px;padding:10px;margin-bottom:10px;text-align:center}
+.err{background:#a22;border-radius:8px;padding:8px;margin:8px 0}
+.err:empty{display:none}
+.small{color:#9aa;font-size:.85em}
+.mine{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #2c3140;padding:4px 0;overflow:hidden;white-space:nowrap}
+.mine span{overflow:hidden;text-overflow:ellipsis}
+.mine button{flex:none;padding:2px 8px;background:#a22}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.two .card{font-size:1.2em;padding:12px}
+</style>
+</head>
+<body>
+<main>
+<h1>🕵️ Imposter</h1>
+<div id="err" class="err"></div>
+<div id="app"></div>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const $ = (id) => document.getElementById(id);
+const pid = localStorage.pid || (localStorage.pid = Math.random().toString(36).slice(2) + Date.now().toString(36));
+let S = null;                                   // latest server state
+let draft = { name: localStorage.name || '', code: '', a: '', b: '', aF: '', bF: '' };  // survives re-renders
+
+// tiny element helper: el('div', {className:'x', onclick:fn}, child, 'text')
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  kids.flat().forEach((k) => e.append(k));
+  return e;
+}
+const btn = (text, onclick, cls = '') => el('button', { textContent: text, onclick, className: cls });
+const send = (ev, d) => socket.emit(ev, d);
+
+socket.on('err', (m) => { $('err').textContent = m; setTimeout(() => ($('err').textContent = ''), 4000); });
+socket.on('state', (s) => { S = s; localStorage.code = s.code; render(); });
+socket.on('connect', () => { if (localStorage.code) send('enter', { pid, code: localStorage.code }); });
+socket.on('err', () => { if (!S) { delete localStorage.code; render(); } });
+
+function content(type, v) {
+  if (type === 'image') return el('img', { src: v, alt: '' });
+  if (type === 'youtube') return el('iframe', { src: 'https://www.youtube-nocookie.com/embed/' + v, allow: 'encrypted-media; picture-in-picture', allowFullscreen: true });
+  return v;
+}
+const label = (type, v) => (type === 'word' ? v : type === 'youtube' ? 'youtu.be/' + v : v.startsWith('data:') ? '[uploaded image]' : v);
+
+// read + downscale an image file to a jpeg data URL
+function fileToData(file) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 800 / Math.max(img.width, img.height));
+      const c = el('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.75));
+    };
+    img.onerror = rej;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+function renderJoin() {
+  const name = el('input', { placeholder: 'Your name', maxLength: 20, value: draft.name, oninput: (e) => (draft.name = e.target.value) });
+  const code = el('input', { placeholder: 'Room code', maxLength: 4, value: draft.code, oninput: (e) => (draft.code = e.target.value.toUpperCase()) });
+  const go = (c) => { localStorage.name = draft.name; send('enter', { pid, name: draft.name, code: c }); };
+  return el('section', {}, name, btn('Create room', () => go('')), el('hr'), code, btn('Join room', () => go(draft.code), 'alt'));
+}
+
+function pairForm() {
+  const type = S.settings.type;
+  const box = el('div');
+  const field = (k, ph) => {
+    if (type !== 'image') return el('input', { placeholder: ph, value: draft[k], oninput: (e) => (draft[k] = e.target.value) });
+    const url = el('input', { placeholder: ph + ': https image URL', value: draft[k].startsWith('data:') ? '' : draft[k], oninput: (e) => (draft[k] = e.target.value) });
+    const file = el('input', { type: 'file', accept: 'image/*', onchange: async (e) => {
+      try { draft[k] = await fileToData(e.target.files[0]); url.value = ''; url.placeholder = 'file loaded ✓'; } catch { $('err').textContent = 'Bad image'; }
+    } });
+    return el('div', {}, url, file);
+  };
+  box.append(
+    el('h3', { textContent: 'Add a ' + type + ' pair' }),
+    el('div', { className: 'small', textContent: 'Item 1 goes to most players, item 2 to the imposter. Make them similar.' }),
+    field('a', 'Item 1'), field('b', 'Item 2'),
+    btn('Add pair', () => {
+      send('addPair', { type, a: draft.a, b: draft.b });
+      draft.a = draft.b = '';
+      setTimeout(render, 50);
+    })
+  );
+  if (type === 'youtube') box.append(el('div', { className: 'small', textContent: 'Paste youtube.com / youtu.be links' }));
+  return box;
+}
+
+function renderLobby() {
+  const host = S.host === pid, st = S.settings;
+  const players = el('section', {}, el('h3', { textContent: 'Room ' + S.code }),
+    el('div', { className: 'small', textContent: 'Share this code. Talk on your call.' }),
+    S.players.map((p) => el('div', { textContent: p.name + (p.connected ? '' : ' (offline)') + (p.id === S.host ? ' 👑' : '') + (p.id === pid ? ' (you)' : '') })));
+
+  const settings = el('section', {}, el('h3', { textContent: 'Round settings' }));
+  if (host) {
+    const sel = el('select', { onchange: (e) => send('settings', { type: e.target.value }) },
+      ['word', 'image', 'youtube'].map((t) => el('option', { value: t, textContent: t, selected: st.type === t, disabled: t === 'youtube' && st.thirdImposter })));
+    const chk = el('input', { type: 'checkbox', checked: st.thirdImposter, onchange: (e) => send('settings', { thirdImposter: e.target.checked }) });
+    settings.append(el('label', {}, 'Content type: ', sel), el('br'),
+      el('label', {}, chk, ' Third imposter mode (words/images only)'));
+  } else {
+    settings.append(el('div', { textContent: `Content: ${st.type}${st.thirdImposter ? ' · third imposter mode' : ''}` }));
+  }
+  settings.append(el('div', { className: 'small', textContent: `Pairs in pool for ${st.type}: ${S.pool[st.type]}` }));
+
+  const mine = el('section', {}, pairForm(), el('h3', { textContent: 'Your pairs' }),
+    S.mine.length ? S.mine.map((m) => el('div', { className: 'mine' },
+      el('span', { textContent: `[${m.type}] ${label(m.type, m.a)} / ${label(m.type, m.b)}` }),
+      btn('✕', () => send('removePair', { id: m.id })))) : el('div', { className: 'small', textContent: 'None yet' }));
+
+  const out = [players, settings, mine];
+  if (host) out.push(btn('Start round', () => send('start')));
+  else out.push(el('div', { className: 'small', textContent: 'Waiting for host to start…' }));
+  return out;
+}
+
+function renderPlay() {
+  const r = S.round, rd = S.players.find((p) => p.id === pid);
+  const doneN = S.players.filter((p) => p.done).length;
+  const out = [];
+  if (r.helps) out.push(el('div', { className: 'banner', textContent: `🤝 The imposter is ${r.helps}. Help them guess the word without being obvious.` }));
+  out.push(el('section', {}, el('div', { className: 'card' }, content(r.type, r.content))));
+  out.push(el('section', {}, btn(rd.done ? 'Done ✓ (waiting)' : "I'm done", () => send('done')), el('div', { className: 'small', textContent: `${doneN}/${S.players.length} done` })));
+  if (S.host === pid) out.push(btn('Skip to vote', () => send('toVote'), 'alt'));
+  return out;
+}
+
+function renderVote() {
+  const me = S.players.find((p) => p.id === pid);
+  return el('section', {}, el('h3', { textContent: 'Who is the imposter?' }),
+    S.players.filter((p) => p.id !== pid).map((p) => btn(p.name, () => send('vote', { target: p.id }), 'alt')),
+    el('div', { className: 'small', textContent: me.voted ? 'Vote cast (tap another name to change)' : 'Pick one' }),
+    el('div', { className: 'small', textContent: `${S.players.filter((p) => p.voted).length}/${S.players.length} voted` }));
+}
+
+function renderReveal() {
+  const r = S.round, v = r.reveal, name = (id) => S.players.find((p) => p.id === id).name;
+  const out = [el('section', {},
+    el('h2', { textContent: v.caught ? '🎉 Imposter caught!' : '😈 Imposter escaped!' }),
+    el('div', { textContent: 'Imposter: ' + name(v.imposter) }),
+    v.accomplice ? el('div', { textContent: 'Third imposter: ' + name(v.accomplice) }) : '',
+    el('h3', { textContent: 'Votes' }),
+    S.players.map((p) => el('div', { textContent: `${p.name}: ${v.tally[p.id] || 0}` })),
+    el('div', { className: 'two' },
+      el('div', {}, el('div', { className: 'small', textContent: 'Everyone else saw' }), el('div', { className: 'card' }, content(r.type, v.a))),
+      el('div', {}, el('div', { className: 'small', textContent: 'Imposter saw' }), el('div', { className: 'card' }, content(r.type, v.b)))))];
+  if (v.caught && v.accomplice) out.push(el('div', { className: 'banner', textContent: 'Imposter: say your guess for the word out loud!' }));
+  out.push(S.host === pid ? btn('Next round', () => send('next')) : el('div', { className: 'small', textContent: 'Waiting for host…' }));
+  return out;
+}
+
+function render() {
+  const app = $('app');
+  // don't wipe inputs the user is typing in during unrelated state pushes
+  const focused = document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text';
+  if (focused && S && S.phase === 'lobby' && app.dataset.phase === 'lobby') return;
+  app.dataset.phase = S ? S.phase : 'join';
+  app.replaceChildren(...[!S ? renderJoin() : S.phase === 'lobby' ? renderLobby() : S.phase === 'play' ? renderPlay() : S.phase === 'vote' ? renderVote() : renderReveal()].flat());
+}
+render();
+</script>
+</body>
+</html>
