@@ -2,194 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d0f16">
+<meta name="description" content="A party game for your call: everyone gets the same word, picture or clip except the imposter.">
 <title>Imposter</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;font-family:system-ui,sans-serif;background:#14161c;color:#eee;display:flex;justify-content:center}
-main{width:100%;max-width:640px;padding:20px}
-h1,h2,h3{margin:.4em 0}
-section{background:#1e212b;border-radius:12px;padding:16px;margin:14px 0}
-input,select,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #394055;background:#262a37;color:#eee;margin:3px 0}
-input[type=text],input:not([type]){width:100%}
-button{cursor:pointer;background:#5b6cff;border:0;font-weight:600}
-button.alt{background:#394055}
-button:disabled{opacity:.5;cursor:default}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.row>*{flex:1}
-.tag{font-size:.75em;background:#394055;border-radius:6px;padding:2px 6px;margin-left:6px}
-.card{background:#262a37;border-radius:12px;padding:24px;text-align:center;font-size:2em;font-weight:700;word-break:break-word}
-.card img{max-width:100%;max-height:60vh;border-radius:8px}
-.card iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:8px}
-.banner{background:#7a3cff;border-radius:8px;padding:10px;margin-bottom:10px;text-align:center}
-.err{background:#a22;border-radius:8px;padding:8px;margin:8px 0}
-.err:empty{display:none}
-.small{color:#9aa;font-size:.85em}
-.mine{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #2c3140;padding:4px 0;overflow:hidden;white-space:nowrap}
-.mine span{overflow:hidden;text-overflow:ellipsis}
-.mine button{flex:none;padding:2px 8px;background:#a22}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.two .card{font-size:1.2em;padding:12px}
-</style>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🕵️</text></svg>">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-<h1>🕵️ Imposter</h1>
-<div id="err" class="err"></div>
-<div id="app"></div>
-</main>
+<div class="shell">
+  <header class="bar">
+    <div class="brand"><span class="logo" aria-hidden="true">🕵️</span>Imposter</div>
+    <div id="bar-right" class="row"></div>
+  </header>
+  <div id="offline" class="offline" role="status" hidden>Connection lost. Reconnecting…</div>
+  <nav id="steps" class="steps" aria-label="Round progress"></nav>
+  <main id="screen" class="screen">
+    <div id="top" class="stack"></div>
+    <div id="stage"></div>
+    <div id="app" class="stack"></div>
+  </main>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="/socket.io/socket.io.js"></script>
-<script>
-const socket = io();
-const $ = (id) => document.getElementById(id);
-const pid = localStorage.pid || (localStorage.pid = Math.random().toString(36).slice(2) + Date.now().toString(36));
-let S = null;                                   // latest server state
-let draft = { name: localStorage.name || '', code: '', type: 'word', v: '' };  // survives re-renders
-
-// tiny element helper: el('div', {className:'x', onclick:fn}, child, 'text')
-function el(tag, props = {}, ...kids) {
-  const e = Object.assign(document.createElement(tag), props);
-  kids.flat().forEach((k) => e.append(k));
-  return e;
-}
-const btn = (text, onclick, cls = '') => el('button', { textContent: text, onclick, className: cls });
-const send = (ev, d) => socket.emit(ev, d);
-
-socket.on('err', (m) => { $('err').textContent = m; setTimeout(() => ($('err').textContent = ''), 4000); });
-socket.on('state', (s) => { S = s; localStorage.code = s.code; render(); });
-socket.on('connect', () => { if (localStorage.code) send('enter', { pid, code: localStorage.code }); });
-socket.on('err', () => { if (!S) { delete localStorage.code; render(); } });
-
-function content(type, v) {
-  if (type === 'image') return el('img', { src: v, alt: '' });
-  if (type === 'youtube') return el('iframe', { src: 'https://www.youtube-nocookie.com/embed/' + v, allow: 'encrypted-media; picture-in-picture', allowFullscreen: true });
-  return v;
-}
-const label = (type, v) => (type === 'word' ? v : type === 'youtube' ? 'youtu.be/' + v : v.startsWith('data:') ? '[uploaded image]' : v);
-
-// read + downscale an image file to a jpeg data URL
-function fileToData(file) {
-  return new Promise((res, rej) => {
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, 800 / Math.max(img.width, img.height));
-      const c = el('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) });
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      res(c.toDataURL('image/jpeg', 0.75));
-    };
-    img.onerror = rej;
-    img.src = URL.createObjectURL(file);
-  });
-}
-
-function renderJoin() {
-  const name = el('input', { placeholder: 'Your name', maxLength: 20, value: draft.name, oninput: (e) => (draft.name = e.target.value) });
-  const code = el('input', { placeholder: 'Room code', maxLength: 4, value: draft.code, oninput: (e) => (draft.code = e.target.value.toUpperCase()) });
-  const go = (c) => { localStorage.name = draft.name; send('enter', { pid, name: draft.name, code: c }); };
-  return el('section', {}, name, btn('Create room', () => go('')), el('hr'), code, btn('Join room', () => go(draft.code), 'alt'));
-}
-
-function itemForm() {
-  const st = S.settings;
-  if (!st.types.includes(draft.type)) draft.type = st.types[0];
-  const type = draft.type;
-  const box = el('div', {}, el('h3', { textContent: 'Add content' }));
-  if (st.types.length > 1) box.append(el('select', { onchange: (e) => { draft.type = e.target.value; draft.v = ''; render(); } },
-    st.types.map((t) => el('option', { value: t, textContent: t, selected: t === type }))));
-  const url = el('input', { placeholder: { word: 'A word or phrase', image: 'https image URL', youtube: 'YouTube link' }[type], value: draft.v.startsWith('data:') ? '' : draft.v, oninput: (e) => (draft.v = e.target.value) });
-  box.append(url);
-  if (type === 'image') box.append(el('input', { type: 'file', accept: 'image/*', onchange: async (e) => {
-    try { draft.v = await fileToData(e.target.files[0]); url.value = ''; url.placeholder = 'file loaded ✓'; } catch { $('err').textContent = 'Bad image'; }
-  } }));
-  box.append(btn('Add', () => { send('addItem', { type, v: draft.v }); draft.v = ''; render(); }));
-  if (type === 'word') box.append(el('div', { className: 'small', textContent: 'Or upload a .txt file, one word per line:' }),
-    el('input', { type: 'file', accept: '.txt,text/plain', onchange: async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      send('addWords', { words: (await f.text()).split(/\r?\n/).map((x) => x.trim()).filter(Boolean) });
-      e.target.value = '';
-    } }));
-  return box;
-}
-
-function renderLobby() {
-  const host = S.host === pid, st = S.settings;
-  const players = el('section', {}, el('h3', { textContent: 'Room ' + S.code }),
-    el('div', { className: 'small', textContent: 'Share this code. Talk on your call.' }),
-    S.players.map((p) => el('div', { textContent: p.name + (p.connected ? '' : ' (offline)') + (p.id === S.host ? ' 👑' : '') + (p.id === pid ? ' (you)' : '') })));
-
-  const settings = el('section', {}, el('h3', { textContent: 'Round settings' }));
-  if (host) {
-    const boxes = ['word', 'image', 'youtube'].map((t) => {
-      const cb = el('input', { type: 'checkbox', checked: st.types.includes(t), disabled: t === 'youtube' && st.thirdImposter, onchange: () => send('settings', { types: boxes.filter((b) => b.cb.checked).map((b) => b.t) }) });
-      return Object.assign(el('label', { style: 'margin-right:12px' }, cb, ' ' + t), { cb, t });
-    });
-    const aw = el('select', { onchange: (e) => send('settings', { aware: e.target.value === 'aware' }) },
-      ['unaware', 'aware'].map((m) => el('option', { value: m, textContent: m, selected: (m === 'aware') === st.aware })));
-    const chk = el('input', { type: 'checkbox', checked: st.thirdImposter, onchange: (e) => send('settings', { thirdImposter: e.target.checked }) });
-    settings.append(el('div', {}, 'Content types: ', boxes), el('div', {}, 'Imposter mode: ', aw, el('span', { className: 'small', textContent: ' unaware = sees different content · aware = sees only "IMPOSTER"' })), el('label', {}, chk, ' Third imposter mode (words/images only)'));
-  } else {
-    settings.append(el('div', { textContent: `Content: ${st.types.join(', ')}${st.thirdImposter ? ' · third imposter mode' : ''} · ${st.aware ? 'aware' : 'unaware'}` }));
-  }
-  settings.append(el('div', { className: 'small', textContent: 'Pool: ' + st.types.map((t) => `${t} ${S.pool[t]}`).join(' · ') + ' (need ' + (st.aware ? 1 : 2) + '+ of a type)' }));
-
-  const mine = el('section', {}, itemForm(), el('h3', { textContent: 'Your items' }),
-    S.mine.length ? S.mine.map((m) => el('div', { className: 'mine' },
-      el('span', { textContent: `[${m.type}] ${label(m.type, m.v)}` }),
-      btn('✕', () => send('removeItem', { id: m.id })))) : el('div', { className: 'small', textContent: 'None yet' }));
-
-  const out = [players, settings, mine];
-  if (host) out.push(btn('Start round', () => send('start')));
-  else out.push(el('div', { className: 'small', textContent: 'Waiting for host to start…' }));
-  return out;
-}
-
-function renderPlay() {
-  const r = S.round, rd = S.players.find((p) => p.id === pid);
-  const doneN = S.players.filter((p) => p.done).length;
-  const out = [];
-  if (r.helps) out.push(el('div', { className: 'banner', textContent: `🤝 The imposter is ${r.helps}. Help them guess the word without being obvious.` }));
-  out.push(el('section', {}, el('div', { className: 'card' }, r.aware ? el('span', { style: 'color:#ff3b3b', textContent: 'IMPOSTER' }) : content(r.type, r.content))));
-  out.push(el('section', {}, btn(rd.done ? 'Done ✓ (waiting)' : "I'm done", () => send('done')), el('div', { className: 'small', textContent: `${doneN}/${S.players.length} done` })));
-  if (S.host === pid) out.push(btn('Skip to vote', () => send('toVote'), 'alt'));
-  return out;
-}
-
-function renderVote() {
-  const me = S.players.find((p) => p.id === pid), mv = S.round.myVotes;
-  const third = S.settings.thirdImposter;
-  const pick = (kind, title) => el('section', {}, el('h3', { textContent: title }),
-    S.players.filter((p) => p.id !== pid).map((p) => btn((mv[kind] === p.id ? '✓ ' : '') + p.name, () => send('vote', { target: p.id, kind }), mv[kind] === p.id ? '' : 'alt')));
-  return [pick('imposter', 'Who is the imposter?'), third ? pick('third', 'Who is the third imposter?') : '',
-    el('div', { className: 'small', textContent: `${S.players.filter((p) => p.voted).length}/${S.players.length} finished voting` })];
-}
-
-function renderReveal() {
-  const r = S.round, v = r.reveal, name = (id) => S.players.find((p) => p.id === id).name;
-  const out = [el('section', {},
-    el('h2', { textContent: v.accomplice && v.caught3 ? '🎉 Third imposter caught! Both imposters lose.' : v.caught ? '🎉 Imposter caught!' : '😈 Imposter escaped!' }),
-    el('div', { textContent: 'Imposter: ' + name(v.imposter) }),
-    v.accomplice ? el('div', { textContent: 'Third imposter: ' + name(v.accomplice) }) : '',
-    el('h3', { textContent: 'Imposter votes' }),
-    S.players.map((p) => el('div', { textContent: `${p.name}: ${v.tally[p.id] || 0}` })),
-    v.accomplice ? el('h3', { textContent: 'Third imposter votes' + (v.caught3 ? ' (caught)' : ' (escaped)') }) : '',
-    v.accomplice ? S.players.map((p) => el('div', { textContent: `${p.name}: ${v.tally3[p.id] || 0}` })) : '',
-    el('div', { className: 'two' },
-      el('div', {}, el('div', { className: 'small', textContent: 'Everyone else saw' }), el('div', { className: 'card' }, content(r.type, v.a))),
-      el('div', {}, el('div', { className: 'small', textContent: 'Imposter saw' }), el('div', { className: 'card' }, v.b === null ? el('span', { style: 'color:#ff3b3b', textContent: 'IMPOSTER' }) : content(r.type, v.b)))))];
-  if (v.caught && v.accomplice && !v.caught3) out.push(el('div', { className: 'banner', textContent: 'Imposter: say your guess for the word out loud!' }));
-  out.push(S.host === pid ? btn('Next round', () => send('next')) : el('div', { className: 'small', textContent: 'Waiting for host…' }));
-  return out;
-}
-
-function render() {
-  const app = $('app');
-  // don't wipe inputs the user is typing in during unrelated state pushes
-  const focused = document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text';
-  if (focused && S && S.phase === 'lobby' && app.dataset.phase === 'lobby') return;
-  app.dataset.phase = S ? S.phase : 'join';
-  app.replaceChildren(...[!S ? renderJoin() : S.phase === 'lobby' ? renderLobby() : S.phase === 'play' ? renderPlay() : S.phase === 'vote' ? renderVote() : renderReveal()].flat());
-}
-render();
-</script>
+<script src="app.js"></script>
 </body>
 </html>
