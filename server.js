@@ -54,6 +54,7 @@ const newCode = () => {
   return c;
 };
 
+const voted = (r, id) => r.round.votes.has(id) && (!r.round.accomplice || r.round.votes3.has(id));
 const connected = (r) => [...r.players].filter(([, p]) => p.connected).map(([id]) => id);
 
 // Per-player view: never leaks other players' roles/content.
@@ -63,23 +64,22 @@ function view(r, pid) {
     players: [...r.players].map(([id, p]) => ({
       id, name: p.name, connected: p.connected,
       done: r.round ? r.round.done.has(id) : false,
-      voted: r.round ? r.round.votes.has(id) : false,
+      voted: r.round ? voted(r, id) : false,
     })),
-    pool: Object.fromEntries(TYPES.map((t) => [t, r.pairs.filter((x) => x.type === t).length])),
-    mine: r.pairs.filter((x) => x.owner === pid).map(({ id, type, a, b }) => ({ id, type, a, b })),
+    pool: Object.fromEntries(TYPES.map((t) => [t, r.items.filter((x) => x.type === t).length])),
+    mine: r.items.filter((x) => x.owner === pid).map(({ id, type, v }) => ({ id, type, v })),
   };
   const rd = r.round;
   if (rd && r.phase !== 'lobby') {
     const mine = pid === rd.imposter ? rd.pair.b : rd.pair.a;
-    v.round = { type: rd.pair.type, content: mine, helps: pid === rd.accomplice ? r.players.get(rd.imposter).name : null };
+    v.round = { type: rd.pair.type, content: mine, myVotes: { imposter: rd.votes.get(pid), third: rd.votes3.get(pid) }, helps: pid === rd.accomplice ? r.players.get(rd.imposter).name : null };
     if (r.phase === 'reveal') {
-      const tally = {};
-      rd.votes.forEach((t) => (tally[t] = (tally[t] || 0) + 1));
-      const top = Math.max(0, ...Object.values(tally));
-      const tops = Object.keys(tally).filter((k) => tally[k] === top);
+      const count = (m) => { const t = {}; m.forEach((x) => (t[x] = (t[x] || 0) + 1)); return t; };
+      const caught = (t, who) => { const top = Math.max(0, ...Object.values(t)); const w = Object.keys(t).filter((k) => t[k] === top); return w.length === 1 && w[0] === who; };
+      const tally = count(rd.votes), tally3 = count(rd.votes3);
       v.round.reveal = {
-        a: rd.pair.a, b: rd.pair.b, imposter: rd.imposter, accomplice: rd.accomplice, tally,
-        caught: tops.length === 1 && tops[0] === rd.imposter,
+        a: rd.pair.a, b: rd.pair.b, imposter: rd.imposter, accomplice: rd.accomplice, tally, tally3,
+        caught: caught(tally, rd.imposter), caught3: rd.accomplice ? caught(tally3, rd.accomplice) : null,
       };
     }
   }
@@ -95,7 +95,7 @@ function check(r) {
   const ids = connected(r);
   if (!ids.length) return;
   if (r.phase === 'play' && ids.every((i) => rd.done.has(i))) r.phase = 'vote';
-  else if (r.phase === 'vote' && ids.every((i) => rd.votes.has(i))) r.phase = 'reveal';
+  else if (r.phase === 'vote' && ids.every((i) => voted(r, i))) r.phase = 'reveal';
 }
 
 io.on('connection', (socket) => {
@@ -129,7 +129,7 @@ io.on('connection', (socket) => {
     let r = rooms[String(d.code || '').toUpperCase()];
     if (!d.code) {
       if (!name) return err('Enter a name');
-      r = rooms[(d.code = newCode())] = { code: d.code, players: new Map(), pairs: [], phase: 'lobby', round: null, settings: { type: 'word', thirdImposter: false } };
+      r = rooms[(d.code = newCode())] = { code: d.code, players: new Map(), items: [], phase: 'lobby', round: null, settings: { types: ['word'], thirdImposter: false } };
     }
     if (!r) return err('Room not found');
     const known = r.players.has(pid);
@@ -141,45 +141,65 @@ io.on('connection', (socket) => {
 
   on('settings', (d, r, pid) => {
     if (pid !== r.hostId || r.phase !== 'lobby') return;
-    if (TYPES.includes(d.type)) r.settings.type = d.type;
-    if (typeof d.thirdImposter === 'boolean') r.settings.thirdImposter = d.thirdImposter;
+    const st = r.settings;
+    if (Array.isArray(d.types)) st.types = TYPES.filter((t) => d.types.includes(t));
+    if (typeof d.thirdImposter === 'boolean') st.thirdImposter = d.thirdImposter;
     // third imposter mode: words/images only
-    if (r.settings.thirdImposter && r.settings.type === 'youtube') r.settings.type = 'word';
+    if (st.thirdImposter) st.types = st.types.filter((t) => t !== 'youtube');
+    if (!st.types.length) st.types = ['word'];
   });
 
-  on('addPair', (d, r, pid) => {
+  const add = (r, pid, type, raw) => {
+    const v = cleanItem(type, raw);
+    if (!v) return false;
+    if (!r.items.some((x) => x.type === type && x.v === v)) r.items.push({ id: crypto.randomBytes(6).toString('hex'), owner: pid, type, v });
+    return true;
+  };
+  const full = (r, pid) => r.items.filter((x) => x.owner === pid).length >= 500;
+
+  on('addItem', (d, r, pid) => {
     if (r.phase !== 'lobby' || !TYPES.includes(d.type)) return;
-    const a = cleanItem(d.type, d.a), b = cleanItem(d.type, d.b);
-    if (!a || !b) return err('Invalid ' + d.type + ' (both items needed)');
-    if (a === b) return err('Items must differ');
-    if (r.pairs.filter((x) => x.owner === pid).length >= 20) return err('Max 20 pairs each');
-    r.pairs.push({ id: crypto.randomBytes(6).toString('hex'), owner: pid, type: d.type, a, b });
+    if (full(r, pid)) return err('Max 500 items each');
+    if (!add(r, pid, d.type, d.v)) err('Invalid ' + d.type);
   });
 
-  on('removePair', (d, r, pid) => {
-    r.pairs = r.pairs.filter((x) => !(x.id === d.id && x.owner === pid));
+  // words from a .txt file: one per line
+  on('addWords', (d, r, pid) => {
+    if (r.phase !== 'lobby' || !Array.isArray(d.words)) return;
+    for (const w of d.words.slice(0, 1000)) if (!full(r, pid)) add(r, pid, 'word', w);
+  });
+
+  on('removeItem', (d, r, pid) => {
+    r.items = r.items.filter((x) => !(x.id === d.id && x.owner === pid));
   });
 
   on('start', (d, r, pid) => {
     if (pid !== r.hostId || r.phase !== 'lobby') return;
     const ids = connected(r);
-    const { type, thirdImposter } = r.settings;
+    const { types, thirdImposter } = r.settings;
     if (ids.length < (thirdImposter ? 4 : 3)) return err(`Need ${thirdImposter ? 4 : 3}+ players`);
-    const opts = r.pairs.filter((x) => x.type === type);
-    if (!opts.length) return err('Add at least one ' + type + ' pair');
-    let pair = opts[crypto.randomInt(opts.length)];
-    r.pairs = r.pairs.filter((x) => x !== pair);
-    if (crypto.randomInt(2)) pair = { ...pair, a: pair.b, b: pair.a };
+    // random enabled type with 2+ items; imposter gets same type as everyone else
+    const ok = types.filter((t) => r.items.filter((x) => x.type === t).length >= 2);
+    if (!ok.length) return err('Need 2+ items of an enabled content type');
+    const type = ok[crypto.randomInt(ok.length)];
+    const [a, b] = shuffle(r.items.filter((x) => x.type === type));
+    r.items = r.items.filter((x) => x !== a && x !== b);
     const roles = pickRoles(ids, thirdImposter);
-    r.round = { pair, ...roles, done: new Set(), votes: new Map() };
+    r.round = { pair: { type, a: a.v, b: b.v }, ...roles, done: new Set(), votes: new Map(), votes3: new Map() };
     r.phase = 'play';
   });
 
   on('done', (d, r, pid) => { if (r.phase === 'play') r.round.done.add(pid); });
   on('toVote', (d, r, pid) => { if (pid === r.hostId && r.phase === 'play') r.phase = 'vote'; });
 
+  // kind: 'imposter' | 'third' (third only in third-imposter mode)
   on('vote', (d, r, pid) => {
-    if (r.phase === 'vote' && d.target !== pid && r.players.has(d.target)) r.round.votes.set(pid, d.target);
+    const rd = r.round;
+    if (r.phase !== 'vote' || d.target === pid || !r.players.has(d.target)) return;
+    const third = d.kind === 'third' && rd.accomplice;
+    const [mine, other] = third ? [rd.votes3, rd.votes] : [rd.votes, rd.votes3];
+    if (other.get(pid) === d.target) return err('Pick two different players');
+    mine.set(pid, d.target);
   });
 
   on('next', (d, r, pid) => {

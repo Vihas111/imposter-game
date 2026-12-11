@@ -44,7 +44,7 @@ const socket = io();
 const $ = (id) => document.getElementById(id);
 const pid = localStorage.pid || (localStorage.pid = Math.random().toString(36).slice(2) + Date.now().toString(36));
 let S = null;                                   // latest server state
-let draft = { name: localStorage.name || '', code: '', a: '', b: '', aF: '', bF: '' };  // survives re-renders
+let draft = { name: localStorage.name || '', code: '', type: 'word', v: '' };  // survives re-renders
 
 // tiny element helper: el('div', {className:'x', onclick:fn}, child, 'text')
 function el(tag, props = {}, ...kids) {
@@ -89,28 +89,25 @@ function renderJoin() {
   return el('section', {}, name, btn('Create room', () => go('')), el('hr'), code, btn('Join room', () => go(draft.code), 'alt'));
 }
 
-function pairForm() {
-  const type = S.settings.type;
-  const box = el('div');
-  const field = (k, ph) => {
-    if (type !== 'image') return el('input', { placeholder: ph, value: draft[k], oninput: (e) => (draft[k] = e.target.value) });
-    const url = el('input', { placeholder: ph + ': https image URL', value: draft[k].startsWith('data:') ? '' : draft[k], oninput: (e) => (draft[k] = e.target.value) });
-    const file = el('input', { type: 'file', accept: 'image/*', onchange: async (e) => {
-      try { draft[k] = await fileToData(e.target.files[0]); url.value = ''; url.placeholder = 'file loaded ✓'; } catch { $('err').textContent = 'Bad image'; }
-    } });
-    return el('div', {}, url, file);
-  };
-  box.append(
-    el('h3', { textContent: 'Add a ' + type + ' pair' }),
-    el('div', { className: 'small', textContent: 'Item 1 goes to most players, item 2 to the imposter. Make them similar.' }),
-    field('a', 'Item 1'), field('b', 'Item 2'),
-    btn('Add pair', () => {
-      send('addPair', { type, a: draft.a, b: draft.b });
-      draft.a = draft.b = '';
-      setTimeout(render, 50);
-    })
-  );
-  if (type === 'youtube') box.append(el('div', { className: 'small', textContent: 'Paste youtube.com / youtu.be links' }));
+function itemForm() {
+  const st = S.settings;
+  if (!st.types.includes(draft.type)) draft.type = st.types[0];
+  const type = draft.type;
+  const box = el('div', {}, el('h3', { textContent: 'Add content' }));
+  if (st.types.length > 1) box.append(el('select', { onchange: (e) => { draft.type = e.target.value; draft.v = ''; render(); } },
+    st.types.map((t) => el('option', { value: t, textContent: t, selected: t === type }))));
+  const url = el('input', { placeholder: { word: 'A word or phrase', image: 'https image URL', youtube: 'YouTube link' }[type], value: draft.v.startsWith('data:') ? '' : draft.v, oninput: (e) => (draft.v = e.target.value) });
+  box.append(url);
+  if (type === 'image') box.append(el('input', { type: 'file', accept: 'image/*', onchange: async (e) => {
+    try { draft.v = await fileToData(e.target.files[0]); url.value = ''; url.placeholder = 'file loaded ✓'; } catch { $('err').textContent = 'Bad image'; }
+  } }));
+  box.append(btn('Add', () => { send('addItem', { type, v: draft.v }); draft.v = ''; render(); }));
+  if (type === 'word') box.append(el('div', { className: 'small', textContent: 'Or upload a .txt file, one word per line:' }),
+    el('input', { type: 'file', accept: '.txt,text/plain', onchange: async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      send('addWords', { words: (await f.text()).split(/\r?\n/).map((x) => x.trim()).filter(Boolean) });
+      e.target.value = '';
+    } }));
   return box;
 }
 
@@ -122,20 +119,21 @@ function renderLobby() {
 
   const settings = el('section', {}, el('h3', { textContent: 'Round settings' }));
   if (host) {
-    const sel = el('select', { onchange: (e) => send('settings', { type: e.target.value }) },
-      ['word', 'image', 'youtube'].map((t) => el('option', { value: t, textContent: t, selected: st.type === t, disabled: t === 'youtube' && st.thirdImposter })));
+    const boxes = ['word', 'image', 'youtube'].map((t) => {
+      const cb = el('input', { type: 'checkbox', checked: st.types.includes(t), disabled: t === 'youtube' && st.thirdImposter, onchange: () => send('settings', { types: boxes.filter((b) => b.cb.checked).map((b) => b.t) }) });
+      return Object.assign(el('label', { style: 'margin-right:12px' }, cb, ' ' + t), { cb, t });
+    });
     const chk = el('input', { type: 'checkbox', checked: st.thirdImposter, onchange: (e) => send('settings', { thirdImposter: e.target.checked }) });
-    settings.append(el('label', {}, 'Content type: ', sel), el('br'),
-      el('label', {}, chk, ' Third imposter mode (words/images only)'));
+    settings.append(el('div', {}, 'Content types: ', boxes), el('label', {}, chk, ' Third imposter mode (words/images only)'));
   } else {
-    settings.append(el('div', { textContent: `Content: ${st.type}${st.thirdImposter ? ' · third imposter mode' : ''}` }));
+    settings.append(el('div', { textContent: `Content: ${st.types.join(', ')}${st.thirdImposter ? ' · third imposter mode' : ''}` }));
   }
-  settings.append(el('div', { className: 'small', textContent: `Pairs in pool for ${st.type}: ${S.pool[st.type]}` }));
+  settings.append(el('div', { className: 'small', textContent: 'Pool: ' + st.types.map((t) => `${t} ${S.pool[t]}`).join(' · ') + ' (need 2+ of a type)' }));
 
-  const mine = el('section', {}, pairForm(), el('h3', { textContent: 'Your pairs' }),
+  const mine = el('section', {}, itemForm(), el('h3', { textContent: 'Your items' }),
     S.mine.length ? S.mine.map((m) => el('div', { className: 'mine' },
-      el('span', { textContent: `[${m.type}] ${label(m.type, m.a)} / ${label(m.type, m.b)}` }),
-      btn('✕', () => send('removePair', { id: m.id })))) : el('div', { className: 'small', textContent: 'None yet' }));
+      el('span', { textContent: `[${m.type}] ${label(m.type, m.v)}` }),
+      btn('✕', () => send('removeItem', { id: m.id })))) : el('div', { className: 'small', textContent: 'None yet' }));
 
   const out = [players, settings, mine];
   if (host) out.push(btn('Start round', () => send('start')));
@@ -155,11 +153,12 @@ function renderPlay() {
 }
 
 function renderVote() {
-  const me = S.players.find((p) => p.id === pid);
-  return el('section', {}, el('h3', { textContent: 'Who is the imposter?' }),
-    S.players.filter((p) => p.id !== pid).map((p) => btn(p.name, () => send('vote', { target: p.id }), 'alt')),
-    el('div', { className: 'small', textContent: me.voted ? 'Vote cast (tap another name to change)' : 'Pick one' }),
-    el('div', { className: 'small', textContent: `${S.players.filter((p) => p.voted).length}/${S.players.length} voted` }));
+  const me = S.players.find((p) => p.id === pid), mv = S.round.myVotes;
+  const third = S.settings.thirdImposter;
+  const pick = (kind, title) => el('section', {}, el('h3', { textContent: title }),
+    S.players.filter((p) => p.id !== pid).map((p) => btn((mv[kind] === p.id ? '✓ ' : '') + p.name, () => send('vote', { target: p.id, kind }), mv[kind] === p.id ? '' : 'alt')));
+  return [pick('imposter', 'Who is the imposter?'), third ? pick('third', 'Who is the third imposter?') : '',
+    el('div', { className: 'small', textContent: `${S.players.filter((p) => p.voted).length}/${S.players.length} finished voting` })];
 }
 
 function renderReveal() {
@@ -168,8 +167,10 @@ function renderReveal() {
     el('h2', { textContent: v.caught ? '🎉 Imposter caught!' : '😈 Imposter escaped!' }),
     el('div', { textContent: 'Imposter: ' + name(v.imposter) }),
     v.accomplice ? el('div', { textContent: 'Third imposter: ' + name(v.accomplice) }) : '',
-    el('h3', { textContent: 'Votes' }),
+    el('h3', { textContent: 'Imposter votes' }),
     S.players.map((p) => el('div', { textContent: `${p.name}: ${v.tally[p.id] || 0}` })),
+    v.accomplice ? el('h3', { textContent: 'Third imposter votes' + (v.caught3 ? ' (caught)' : ' (escaped)') }) : '',
+    v.accomplice ? S.players.map((p) => el('div', { textContent: `${p.name}: ${v.tally3[p.id] || 0}` })) : '',
     el('div', { className: 'two' },
       el('div', {}, el('div', { className: 'small', textContent: 'Everyone else saw' }), el('div', { className: 'card' }, content(r.type, v.a))),
       el('div', {}, el('div', { className: 'small', textContent: 'Imposter saw' }), el('div', { className: 'card' }, content(r.type, v.b)))))];
