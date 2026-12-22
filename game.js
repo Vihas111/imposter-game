@@ -131,7 +131,7 @@ function view(r, pid) {
 
 // Who won: 'crew', 'imposter', or 'pending' while the host judges a guess at a picture or clip.
 function result(rd) {
-  if (rd.accomplice && rd.caught3) return 'crew'; // third imposter caught: both imposters lose
+  if (rd.accomplice && rd.caught3) return 'crew'; // third imposter caught: both imposters lose, even after a right guess
   if (!rd.caught) return 'imposter';
   if (rd.guessOk === true) return 'imposter'; // caught, but they guessed the word
   if (rd.guessOk === null && rd.guess) return 'pending';
@@ -175,8 +175,9 @@ function afterVotes(r) {
   rd.caught3 = rd.accomplice ? rd.out3 === rd.accomplice : null;
   rd.guess = null;
   rd.guessOk = null;
-  // a caught imposter gets to guess the word, unless the third imposter was caught too (both lose anyway)
-  const guesses = rd.caught && !(rd.accomplice && rd.caught3) && r.players.get(rd.imposter)?.connected;
+  // a caught imposter gets to guess the word. If the third imposter was caught too, both
+  // imposters lose even with a right guess (see result).
+  const guesses = rd.caught && r.players.get(rd.imposter)?.connected;
   r.phase = guesses ? 'guess' : 'reveal';
 }
 

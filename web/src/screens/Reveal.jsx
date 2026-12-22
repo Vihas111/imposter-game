@@ -38,7 +38,11 @@ export default function Reveal({ S, view, send }) {
           The imposter was <DecryptedText text={imp} animateOn="view" sequential speed={45} className="red" encryptedClassName="red dim" />
           {v.accomplice && <> and the third imposter was <b>{view.nameOf(v.accomplice)}</b></>}.
         </p>
-        <p className="result__win">{v.result === 'pending' ? 'The host decides.' : crew ? 'Everyone else wins this round.' : 'The imposter wins this round.'}</p>
+        <p className="result__win">
+          {v.result === 'pending' ? 'The host decides.'
+            : v.accomplice && v.caught3 && v.guess && v.guessOk !== false ? 'The guess doesn’t save them: the third imposter was caught, so everyone else wins.'
+              : crew ? 'Everyone else wins this round.' : 'The imposter wins this round.'}
+        </p>
       </Card>
 
       {v.guess && (

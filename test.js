@@ -164,9 +164,13 @@ for (const p of ids) {
   assert.notStrictEqual(room.phase, 'reveal', 'waits for both run-offs');
   act(room, p, 'vote', { target: p === rd.accomplice ? someoneElse(p, rd.imposter) : rd.accomplice, kind: 'third' });
 }
-// third imposter caught: both lose, so no guess
+// the imposter was caught, so they still guess...
+assert.strictEqual(room.phase, 'guess');
+act(room, rd.imposter, 'guess', { text: rd.pair.a });
 assert.strictEqual(room.phase, 'reveal');
 tv = view(room, 'p1').round.reveal;
+assert.strictEqual(tv.guessOk, true);
+// ...but the third imposter was caught too, so both imposters lose despite the right guess
 assert.strictEqual(tv.caught, true);
 assert.strictEqual(tv.caught3, true);
 assert.strictEqual(tv.broken.imposter, 'runoff');

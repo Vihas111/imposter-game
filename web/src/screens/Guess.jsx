@@ -12,6 +12,8 @@ export default function Guess({ S, view, pid, send, toast }) {
   const me = r.guessing === pid;
   const [text, setText] = useState('');
   const what = TYPE[r.type].one;
+  // with a third imposter, a right guess only wins if the third imposter wasn't caught too
+  const unless = S.settings.thirdImposter ? ', unless the third imposter was caught too' : '';
   const submit = (e) => {
     e?.preventDefault();
     if (!text.trim()) return toast('Type a guess first');
@@ -25,8 +27,8 @@ export default function Guess({ S, view, pid, send, toast }) {
           <h1 className="h-lg">You’ve been caught</h1>
           <p className="mut">
             {r.type === 'word'
-              ? 'Guess the word everyone else had. Get it right and you still win.'
-              : `Describe the ${what} everyone else had. The host decides if you got it, and a right guess still wins.`}
+              ? `Guess the word everyone else had. Get it right and you still win${unless}.`
+              : `Describe the ${what} everyone else had. The host decides if you got it, and a right guess still wins${unless}.`}
           </p>
         </header>
         <Card>
@@ -48,7 +50,7 @@ export default function Guess({ S, view, pid, send, toast }) {
     <>
       <header className="screen__head">
         <h1 className="h-lg"><DecryptedText text={name} animateOn="view" sequential speed={45} className="red" encryptedClassName="red dim" /> was the imposter</h1>
-        <p className="mut">You caught them. Now they get one guess at the {what}. If they get it, they still win.</p>
+        <p className="mut">You caught them. Now they get one guess at the {what}. If they get it, they still win{unless}.</p>
       </header>
       <ActionBar>
         <ShinyText text={`Waiting for ${name} to guess`} color="#a9a297" shineColor="#f2ede4" speed={3} className="wait" />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import ClickSpark from './reactbits/ClickSpark.jsx';
 import HoldButton from './reactbits/HoldButton.jsx';
 import './reactbits/HoldButton.css';
@@ -100,13 +100,13 @@ export default function App() {
             <PhaseBar phase={ph} />
             <div className="layout">
               <div className="stage" ref={stageTop}>
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div key={ph} className="screen"
-                    initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-                    transition={{ duration: reduceMotion() ? 0 : 0.26, ease: [0.2, 0.7, 0.2, 1] }}>
-                    {Screen && <Screen S={S} view={view} pid={pid} send={send} toast={toast} copyInvite={copyInvite} />}
-                  </motion.div>
-                </AnimatePresence>
+                {/* A new screen fades in. There's no exit animation on purpose: waiting for the old
+                    screen to leave could leave it stuck on screen when updates arrive quickly. */}
+                <motion.div key={ph} className="screen"
+                  initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: reduceMotion() ? 0 : 0.26, ease: [0.2, 0.7, 0.2, 1] }}>
+                  {Screen && <Screen S={S} view={view} pid={pid} send={send} toast={toast} copyInvite={copyInvite} />}
+                </motion.div>
               </div>
               <PlayerList S={S} pid={pid} />
             </div>
